@@ -2,7 +2,7 @@ version: v1.0
 name: FRP Squid
 agent:
   machine:
-    type: a2-standard-4
+    type: f1-standard-2
     os_image: ubuntu2204
 blocks:
   - name: Run Squid FRP
